@@ -44,8 +44,8 @@ test('login fails with invalid credentials and records failed login', function (
         'password' => 'wrong-password',
     ])
         ->assertStatus(422)
-        ->assertJsonPath('message', 'Password salah.')
-        ->assertJsonValidationErrors('password');
+        ->assertJsonPath('message', 'Email atau password salah.')
+        ->assertJsonPath('errors', []);
 
     $this->assertGuest();
 
@@ -56,14 +56,14 @@ test('login fails with invalid credentials and records failed login', function (
         ->exists())->toBeTrue();
 });
 
-test('login fails with unknown email and points to email field', function () {
+test('login fails with unknown email and returns generic credential error', function () {
     $this->postJson('/login', [
         'email' => 'unknown@example.com',
         'password' => 'password',
     ])
         ->assertStatus(422)
-        ->assertJsonPath('message', 'Email tidak terdaftar.')
-        ->assertJsonValidationErrors('email');
+        ->assertJsonPath('message', 'Email atau password salah.')
+        ->assertJsonPath('errors', []);
 
     $this->assertGuest();
 

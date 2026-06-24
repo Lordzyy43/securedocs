@@ -38,10 +38,8 @@ class AuthController extends Controller
             );
 
             return response()->json([
-                'message' => 'Email tidak terdaftar.',
-                'errors' => [
-                    'email' => ['Email tidak terdaftar.'],
-                ],
+                'message' => 'Email atau password salah.',
+                'errors' => [],
             ], 422);
         }
 
@@ -60,10 +58,8 @@ class AuthController extends Controller
             );
 
             return response()->json([
-                'message' => 'Password salah.',
-                'errors' => [
-                    'password' => ['Password salah.'],
-                ],
+                'message' => 'Email atau password salah.',
+                'errors' => [],
             ], 422);
         }
 
