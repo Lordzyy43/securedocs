@@ -34,6 +34,7 @@ class DatabaseSeeder extends Seeder
                 'password' => Hash::make('password'),
                 'role_id' => $adminRole->id,
                 'status' => UserStatus::ACTIVE->value,
+                'force_password_change' => false,
                 'email_verified_at' => now(),
             ]
         );
@@ -48,6 +49,7 @@ class DatabaseSeeder extends Seeder
                 'password' => Hash::make('password'),
                 'role_id' => $userRole->id,
                 'status' => UserStatus::ACTIVE->value,
+                'force_password_change' => false,
                 'email_verified_at' => now(),
             ]
         );
@@ -63,6 +65,7 @@ class DatabaseSeeder extends Seeder
                     'password' => Hash::make('password'),
                     'role_id' => $userRole->id,
                     'status' => UserStatus::ACTIVE->value,
+                    'force_password_change' => false,
                     'email_verified_at' => now(),
                 ]
             );

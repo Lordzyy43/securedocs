@@ -52,9 +52,27 @@ class UserController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'string', 'email', 'max:255', 'unique:users'],
-            'password' => ['required', 'string', 'min:8'],
-            'role_id' => ['required', 'integer', 'exists:roles,id'],
+            'password' => ['required', 'string', 'confirmed'],
+            'role_id' => [
+                'required',
+                'integer',
+                Rule::exists('roles', 'id')->whereIn('name', UserRole::values()),
+            ],
+        ], [
+            'name.required' => 'Nama pengguna wajib diisi.',
+            'name.max' => 'Nama pengguna maksimal 255 karakter.',
+            'email.required' => 'Email wajib diisi.',
+            'email.email' => 'Format email tidak valid.',
+            'email.max' => 'Email maksimal 255 karakter.',
+            'email.unique' => 'Email sudah terdaftar.',
+            'password.required' => 'Password sementara wajib diisi.',
+            'password.confirmed' => 'Konfirmasi password tidak sama.',
+            'role_id.required' => 'Role wajib dipilih.',
+            'role_id.integer' => 'Role tidak valid.',
+            'role_id.exists' => 'Role yang dipilih tidak tersedia.',
         ]);
+
+        $role = \App\Models\Role::query()->findOrFail($validated['role_id']);
 
         $user = User::query()->create([
             'name' => $validated['name'],
@@ -62,13 +80,20 @@ class UserController extends Controller
             'password' => Hash::make($validated['password']),
             'role_id' => $validated['role_id'],
             'status' => UserStatus::ACTIVE->value,
+            'force_password_change' => true,
         ]);
 
         $auditLogger->record(
             request: $request,
             activity: 'user_management',
             description: "User '{$user->email}' created.",
-            metadata: ['created_user_id' => $user->id],
+            metadata: [
+                'created_user_id' => $user->id,
+                'role_id' => $role->id,
+                'role_name' => $role->name,
+                'status' => $user->status,
+                'force_password_change' => true,
+            ],
         );
 
         return response()->json($user->load('role:id,name'), 201);
@@ -84,6 +109,16 @@ class UserController extends Controller
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'string', 'email', 'max:255', Rule::unique('users')->ignore($user->id)],
             'role_id' => ['required', 'integer', 'exists:roles,id'],
+        ], [
+            'name.required' => 'Nama pengguna wajib diisi.',
+            'name.max' => 'Nama pengguna maksimal 255 karakter.',
+            'email.required' => 'Email wajib diisi.',
+            'email.email' => 'Format email tidak valid.',
+            'email.max' => 'Email maksimal 255 karakter.',
+            'email.unique' => 'Email sudah digunakan oleh akun lain.',
+            'role_id.required' => 'Role wajib dipilih.',
+            'role_id.integer' => 'Role tidak valid.',
+            'role_id.exists' => 'Role yang dipilih tidak tersedia.',
         ]);
 
         // Prevent admin from changing their own role (avoid self-lockout)

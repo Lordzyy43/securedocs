@@ -66,8 +66,8 @@ test('user can change their password', function () {
     $this->actingAs($user)
         ->putJson('/change-password', [
             'current_password' => 'wrongpassword',
-            'password' => 'newpassword123',
-            'password_confirmation' => 'newpassword123',
+            'password' => 'Newpassword123!',
+            'password_confirmation' => 'Newpassword123!',
         ])
         ->assertStatus(422);
 
@@ -75,17 +75,32 @@ test('user can change their password', function () {
     $this->actingAs($user)
         ->putJson('/change-password', [
             'current_password' => 'oldpassword123',
-            'password' => 'newpassword123',
-            'password_confirmation' => 'newpassword123',
+            'password' => 'Newpassword123!',
+            'password_confirmation' => 'Newpassword123!',
         ])
-        ->assertSuccessful();
+        ->assertSuccessful()
+        ->assertJsonPath('user.force_password_change', false);
 
-    $this->assertTrue(Hash::check('newpassword123', $user->refresh()->password));
+    $this->assertTrue(Hash::check('Newpassword123!', $user->refresh()->password));
 
     expect(AuditLog::query()
         ->where('user_id', $user->id)
         ->where('activity', 'password_change')
         ->exists())->toBeTrue();
+});
+
+test('user cannot reuse their current password when changing password', function () {
+    $user = createProfileTestUser('user');
+    $user->update(['password' => Hash::make('Oldpassword123!')]);
+
+    $this->actingAs($user)
+        ->putJson('/change-password', [
+            'current_password' => 'Oldpassword123!',
+            'password' => 'Oldpassword123!',
+            'password_confirmation' => 'Oldpassword123!',
+        ])
+        ->assertStatus(422)
+        ->assertJsonValidationErrors('password');
 });
 
 test('owner can preview document content', function () {
