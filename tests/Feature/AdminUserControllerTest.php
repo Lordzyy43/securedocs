@@ -79,17 +79,20 @@ test('admin can create user', function () {
         ->postJson('/admin/users', [
             'name' => 'New Guy',
             'email' => 'newguy@example.com',
-            'password' => 'secretpassword123',
+            'password' => 'Secretpassword123!',
+            'password_confirmation' => 'Secretpassword123!',
             'role_id' => $role->id,
         ])
         ->assertCreated()
         ->assertJsonPath('name', 'New Guy')
         ->assertJsonPath('email', 'newguy@example.com')
-        ->assertJsonPath('role.name', 'user');
+        ->assertJsonPath('role.name', 'user')
+        ->assertJsonPath('force_password_change', true);
 
     $this->assertDatabaseHas('users', [
         'email' => 'newguy@example.com',
         'status' => UserStatus::ACTIVE->value,
+        'force_password_change' => true,
     ]);
 
     // Check audit log
@@ -97,6 +100,27 @@ test('admin can create user', function () {
         ->where('activity', 'user_management')
         ->where('description', "User 'newguy@example.com' created.")
         ->exists())->toBeTrue();
+});
+
+test('admin can create user with temporary password without strength rule', function () {
+    $admin = createTestUserWithRole('admin');
+    $role = Role::query()->firstOrCreate(['name' => 'user']);
+
+    $this->actingAs($admin)
+        ->postJson('/admin/users', [
+            'name' => 'Temporary Password User',
+            'email' => 'temporary-password@example.com',
+            'password' => 'password',
+            'password_confirmation' => 'password',
+            'role_id' => $role->id,
+        ])
+        ->assertCreated()
+        ->assertJsonPath('force_password_change', true);
+
+    $this->assertDatabaseHas('users', [
+        'email' => 'temporary-password@example.com',
+        'force_password_change' => true,
+    ]);
 });
 
 test('admin can update user', function () {

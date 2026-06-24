@@ -34,7 +34,18 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(AuditLog::class, AuditLogPolicy::class);
 
         RateLimiter::for('login', function (Request $request) {
-            return Limit::perMinute(5)->by(strtolower($request->input('email')) . '|' . $request->ip());
+            return Limit::perMinute(5)
+                ->by(strtolower($request->input('email')) . '|' . $request->ip())
+                ->response(function (Request $request, array $headers) {
+                    $retryAfter = $headers['Retry-After'] ?? 60;
+
+                    return response()->json([
+                        'message' => "Terlalu banyak percobaan login. Silakan tunggu {$retryAfter} detik lalu coba lagi.",
+                        'errors' => [
+                            'email' => ["Terlalu banyak percobaan login. Coba lagi dalam {$retryAfter} detik."],
+                        ],
+                    ], 429, $headers);
+                });
         });
     }
 }

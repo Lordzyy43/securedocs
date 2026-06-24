@@ -37,12 +37,33 @@ test('active user can login and an audit log is recorded', function () {
 });
 
 test('login fails with invalid credentials and records failed login', function () {
-    User::factory()->create(['email' => 'active@example.com']);
+    $user = User::factory()->create(['email' => 'active@example.com']);
 
     $this->postJson('/login', [
         'email' => 'active@example.com',
         'password' => 'wrong-password',
-    ])->assertStatus(422);
+    ])
+        ->assertStatus(422)
+        ->assertJsonPath('message', 'Email atau password salah.')
+        ->assertJsonPath('errors', []);
+
+    $this->assertGuest();
+
+    expect(AuditLog::query()
+        ->whereBelongsTo($user)
+        ->where('activity', 'failed_login')
+        ->where('status', 'failure')
+        ->exists())->toBeTrue();
+});
+
+test('login fails with unknown email and returns generic credential error', function () {
+    $this->postJson('/login', [
+        'email' => 'unknown@example.com',
+        'password' => 'password',
+    ])
+        ->assertStatus(422)
+        ->assertJsonPath('message', 'Email atau password salah.')
+        ->assertJsonPath('errors', []);
 
     $this->assertGuest();
 
@@ -113,4 +134,38 @@ test('authenticated user can fetch current user and logout', function () {
         ->where('activity', 'logout')
         ->where('status', 'success')
         ->exists())->toBeTrue();
+});
+
+test('user with temporary password must change it before accessing protected features', function () {
+    $role = Role::query()->create(['name' => 'user']);
+    $user = User::factory()->create([
+        'email' => 'temporary@example.com',
+        'role_id' => $role->id,
+        'force_password_change' => true,
+    ]);
+
+    $this->postJson('/login', [
+        'email' => 'temporary@example.com',
+        'password' => 'password',
+    ])
+        ->assertSuccessful()
+        ->assertJsonPath('user.force_password_change', true);
+
+    $this->getJson('/documents')
+        ->assertForbidden()
+        ->assertJsonPath('code', 'password_change_required');
+
+    $this->putJson('/change-password', [
+        'current_password' => 'password',
+        'password' => 'Changedpassword123!',
+        'password_confirmation' => 'Changedpassword123!',
+    ])
+        ->assertSuccessful()
+        ->assertJsonPath('must_login_again', true)
+        ->assertJsonPath('user.force_password_change', false);
+
+    $this->getJson('/documents')
+        ->assertUnauthorized();
+
+    expect($user->refresh()->force_password_change)->toBeFalse();
 });

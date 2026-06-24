@@ -21,6 +21,7 @@ return Application::configure(basePath: dirname(__DIR__))
             // Sesuaikan 'RoleMiddleware::class' dengan nama file middleware role asli milikmu!
             'role' => \App\Http\Middleware\RoleMiddleware::class,
             'active' => \App\Http\Middleware\EnsureUserIsActive::class,
+            'password.changed' => \App\Http\Middleware\EnsurePasswordHasBeenChanged::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

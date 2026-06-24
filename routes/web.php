@@ -22,24 +22,26 @@ Route::middleware('guest')->group(function () {
 Route::middleware(['auth', 'active'])->group(function () {
     Route::post('logout', [AuthController::class, 'logout'])->name('logout');
     Route::get('me', [AuthController::class, 'user'])->name('me');
-    Route::get('users', [UserController::class, 'index'])->name('users.index');
-    Route::put('profile', [AuthController::class, 'updateProfile'])->name('profile.update');
     Route::put('change-password', [AuthController::class, 'changePassword'])->name('profile.password');
 
+    Route::middleware('password.changed')->group(function () {
+        Route::get('users', [UserController::class, 'index'])->name('users.index');
+        Route::put('profile', [AuthController::class, 'updateProfile'])->name('profile.update');
 
-    Route::middleware('role:admin')->group(function () {
-        Route::get('admin/users', [UserController::class, 'adminIndex'])->name('admin.users.index');
-        Route::post('admin/users', [UserController::class, 'adminStore'])->name('admin.users.store');
-        Route::put('admin/users/{user}', [UserController::class, 'adminUpdate'])->name('admin.users.update');
-        Route::put('admin/users/{user}/toggle-status', [UserController::class, 'toggleStatus'])->name('admin.users.toggle-status');
-        Route::get('roles', fn() => response()->json(App\Models\Role::all(['id', 'name'])))->name('roles.index');
+        Route::middleware('role:admin')->group(function () {
+            Route::get('admin/users', [UserController::class, 'adminIndex'])->name('admin.users.index');
+            Route::post('admin/users', [UserController::class, 'adminStore'])->name('admin.users.store');
+            Route::put('admin/users/{user}', [UserController::class, 'adminUpdate'])->name('admin.users.update');
+            Route::put('admin/users/{user}/toggle-status', [UserController::class, 'toggleStatus'])->name('admin.users.toggle-status');
+            Route::get('roles', fn() => response()->json(App\Models\Role::all(['id', 'name'])))->name('roles.index');
+        });
+
+
+        Route::resource('documents', DocumentController::class)->except(['create', 'edit']);
+        Route::get('documents/{document}/download', [DocumentController::class, 'download'])->name('documents.download');
+        Route::get('documents/{document}/preview', [DocumentController::class, 'preview'])->name('documents.preview');
+
+        Route::resource('document-shares', DocumentShareController::class)->except(['create', 'edit']);
+        Route::resource('audit-logs', AuditLogController::class)->only(['index', 'show']);
     });
-
-
-    Route::resource('documents', DocumentController::class)->except(['create', 'edit']);
-    Route::get('documents/{document}/download', [DocumentController::class, 'download'])->name('documents.download');
-    Route::get('documents/{document}/preview', [DocumentController::class, 'preview'])->name('documents.preview');
-
-    Route::resource('document-shares', DocumentShareController::class)->except(['create', 'edit']);
-    Route::resource('audit-logs', AuditLogController::class)->only(['index', 'show']);
 });
