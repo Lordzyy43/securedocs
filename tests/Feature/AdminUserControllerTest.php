@@ -221,6 +221,25 @@ test('admin can reset user temporary password', function () {
             'password' => 'Temporary123!',
             'password_confirmation' => 'Temporary123!',
         ])
+        ->assertStatus(422)
+        ->assertJsonValidationErrors('admin_pin');
+
+    $this->actingAs($admin)
+        ->putJson("/admin/users/{$user->id}/reset-password", [
+            'password' => 'Temporary123!',
+            'password_confirmation' => 'Temporary123!',
+            'admin_pin' => '000000',
+        ])
+        ->assertStatus(422)
+        ->assertJsonPath('message', 'PIN admin salah. Reset password dibatalkan.')
+        ->assertJsonValidationErrors('admin_pin');
+
+    $this->actingAs($admin)
+        ->putJson("/admin/users/{$user->id}/reset-password", [
+            'password' => 'Temporary123!',
+            'password_confirmation' => 'Temporary123!',
+            'admin_pin' => '123456',
+        ])
         ->assertSuccessful()
         ->assertJsonPath('message', 'Password sementara berhasil direset. User wajib mengganti password saat login berikutnya.')
         ->assertJsonPath('user.force_password_change', true);

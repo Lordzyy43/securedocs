@@ -175,10 +175,35 @@ class UserController extends Controller
     {
         $validated = $request->validate([
             'password' => ['required', 'string', 'confirmed'],
+            'admin_pin' => ['required', 'digits:6'],
         ], [
             'password.required' => 'Password sementara wajib diisi.',
             'password.confirmed' => 'Konfirmasi password sementara tidak sama.',
+            'admin_pin.required' => 'PIN admin wajib diisi untuk reset password user.',
+            'admin_pin.digits' => 'PIN admin harus berisi tepat 6 angka.',
         ]);
+
+        $admin = $request->user();
+
+        if (! $admin->pin_hash || ! Hash::check($validated['admin_pin'], $admin->pin_hash)) {
+            $auditLogger->record(
+                request: $request,
+                activity: 'user_management',
+                description: "Admin failed PIN confirmation while resetting '{$user->email}' temporary password.",
+                status: 'failure',
+                metadata: [
+                    'target_user_id' => $user->id,
+                    'password_reset' => false,
+                ],
+            );
+
+            return response()->json([
+                'message' => 'PIN admin salah. Reset password dibatalkan.',
+                'errors' => [
+                    'admin_pin' => ['PIN admin salah.'],
+                ],
+            ], 422);
+        }
 
         $user->update([
             'password' => Hash::make($validated['password']),
