@@ -32,7 +32,7 @@ class EnsureUserIsActive
         $request->session()->regenerateToken();
 
         return response()->json([
-            'message' => 'Your account is inactive.',
+            'message' => 'Akun inactive. Silakan hubungi IT kantor.',
         ], JsonResponse::HTTP_FORBIDDEN);
     }
 }

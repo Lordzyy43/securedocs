@@ -174,6 +174,15 @@ test('admin can toggle user status', function () {
         'status' => UserStatus::INACTIVE->value,
     ]);
 
+    $this->postJson('/logout')->assertSuccessful();
+
+    $this->postJson('/login', [
+        'email' => $user->email,
+        'password' => 'password',
+    ])
+        ->assertForbidden()
+        ->assertJsonPath('message', 'Akun inactive. Silakan hubungi IT kantor.');
+
     // Activate
     $this->actingAs($admin)
         ->putJson("/admin/users/{$user->id}/toggle-status")

@@ -86,7 +86,7 @@ test('inactive user cannot login and is audited', function () {
         'password' => 'password',
     ])
         ->assertForbidden()
-        ->assertJsonPath('message', 'Your account is inactive.');
+        ->assertJsonPath('message', 'Akun inactive. Silakan hubungi IT kantor.');
 
     $this->assertGuest();
 
@@ -105,7 +105,7 @@ test('inactive authenticated user is logged out when accessing protected route',
     $this->actingAs($user)
         ->getJson('/me')
         ->assertForbidden()
-        ->assertJsonPath('message', 'Your account is inactive.');
+        ->assertJsonPath('message', 'Akun inactive. Silakan hubungi IT kantor.');
 
     $this->assertGuest();
 
