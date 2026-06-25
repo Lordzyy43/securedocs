@@ -5,6 +5,7 @@ use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 
 uses(RefreshDatabase::class);
 
@@ -168,4 +169,142 @@ test('user with temporary password must change it before accessing protected fea
         ->assertUnauthorized();
 
     expect($user->refresh()->force_password_change)->toBeFalse();
+});
+
+test('user without pin must create pin before accessing dashboard features', function () {
+    $role = Role::query()->create(['name' => 'user']);
+    $user = User::factory()->create([
+        'email' => 'nopin@example.com',
+        'role_id' => $role->id,
+        'pin_hash' => null,
+    ]);
+
+    $this->postJson('/login', [
+        'email' => 'nopin@example.com',
+        'password' => 'password',
+    ])
+        ->assertSuccessful()
+        ->assertJsonPath('user.has_pin', false)
+        ->assertJsonPath('user.pin_verified', false);
+
+    $this->getJson('/documents')
+        ->assertForbidden()
+        ->assertJsonPath('code', 'pin_setup_required');
+
+    $this->postJson('/pin/setup', [
+        'pin' => '123456',
+        'pin_confirmation' => '123456',
+    ])
+        ->assertSuccessful()
+        ->assertJsonPath('user.has_pin', true)
+        ->assertJsonPath('user.pin_verified', true);
+
+    expect($user->refresh()->pin_hash)->toStartWith('$2y$')
+        ->and($user->pin_hash)->not->toBe('123456')
+        ->and(Hash::check('123456', $user->pin_hash))->toBeTrue();
+
+    $this->getJson('/documents')
+        ->assertSuccessful();
+});
+
+test('user with existing pin must verify pin before accessing dashboard features', function () {
+    $role = Role::query()->create(['name' => 'user']);
+    $user = User::factory()->create([
+        'email' => 'withpin@example.com',
+        'role_id' => $role->id,
+        'pin_hash' => Hash::make('654321'),
+    ]);
+
+    $this->postJson('/login', [
+        'email' => 'withpin@example.com',
+        'password' => 'password',
+    ])
+        ->assertSuccessful()
+        ->assertJsonPath('user.has_pin', true)
+        ->assertJsonPath('user.pin_verified', false);
+
+    $this->getJson('/documents')
+        ->assertForbidden()
+        ->assertJsonPath('code', 'pin_verification_required');
+
+    $this->postJson('/pin/verify', [
+        'pin' => '000000',
+    ])
+        ->assertStatus(422)
+        ->assertJsonValidationErrors('pin');
+
+    $this->postJson('/pin/verify', [
+        'pin' => '654321',
+    ])
+        ->assertSuccessful()
+        ->assertJsonPath('user.pin_verified', true);
+
+    $this->getJson('/documents')
+        ->assertSuccessful();
+
+    expect(AuditLog::query()
+        ->whereBelongsTo($user)
+        ->where('activity', 'pin_verified')
+        ->exists())->toBeTrue();
+});
+
+test('pin verification is locked temporarily after three wrong attempts', function () {
+    $user = User::factory()->create([
+        'pin_hash' => Hash::make('654321'),
+    ]);
+
+    $this->postJson('/login', [
+        'email' => $user->email,
+        'password' => 'password',
+    ])->assertSuccessful();
+
+    foreach (range(1, 3) as $attempt) {
+        $this->postJson('/pin/verify', [
+            'pin' => '000000',
+        ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('pin');
+    }
+
+    $this->postJson('/pin/verify', [
+        'pin' => '654321',
+    ])
+        ->assertStatus(429)
+        ->assertJsonValidationErrors('pin');
+});
+
+test('verified user can change pin securely', function () {
+    $user = User::factory()->create([
+        'pin_hash' => Hash::make('123456'),
+    ]);
+
+    $this->actingAs($user)
+        ->putJson('/pin/change', [
+            'current_pin' => '000000',
+            'pin' => '654321',
+            'pin_confirmation' => '654321',
+        ])
+        ->assertStatus(422)
+        ->assertJsonValidationErrors('current_pin')
+        ->assertJsonPath('message', 'PIN saat ini salah.');
+
+    $this->actingAs($user)
+        ->putJson('/pin/change', [
+            'current_pin' => '123456',
+            'pin' => '654321',
+            'pin_confirmation' => '654321',
+        ])
+        ->assertSuccessful()
+        ->assertJsonPath('message', 'PIN berhasil diganti.')
+        ->assertJsonPath('user.has_pin', true)
+        ->assertJsonPath('user.pin_verified', true);
+
+    expect(Hash::check('654321', $user->refresh()->pin_hash))->toBeTrue()
+        ->and($user->pin_hash)->toStartWith('$2y$')
+        ->and($user->pin_hash)->not->toBe('654321')
+        ->and(Hash::check('123456', $user->pin_hash))->toBeFalse()
+        ->and(AuditLog::query()
+            ->whereBelongsTo($user)
+            ->where('activity', 'pin_change')
+            ->exists())->toBeTrue();
 });
