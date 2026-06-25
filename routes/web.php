@@ -38,6 +38,8 @@ Route::middleware(['auth', 'active'])->group(function () {
                 Route::post('admin/users', [UserController::class, 'adminStore'])->name('admin.users.store');
                 Route::put('admin/users/{user}', [UserController::class, 'adminUpdate'])->name('admin.users.update');
                 Route::put('admin/users/{user}/toggle-status', [UserController::class, 'toggleStatus'])->name('admin.users.toggle-status');
+                Route::put('admin/users/{user}/reset-password', [UserController::class, 'resetPassword'])->name('admin.users.reset-password');
+                Route::put('admin/users/{user}/reset-pin', [UserController::class, 'resetPin'])->name('admin.users.reset-pin');
                 Route::get('roles', fn() => response()->json(App\Models\Role::all(['id', 'name'])))->name('roles.index');
             });
 
