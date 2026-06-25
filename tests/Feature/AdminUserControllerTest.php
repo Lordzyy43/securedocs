@@ -5,6 +5,7 @@ use App\Models\Role;
 use App\Models\User;
 use App\Enums\UserStatus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
 
 uses(RefreshDatabase::class);
 
@@ -51,6 +52,8 @@ test('non-admin user cannot access admin users endpoints', function () {
     $this->actingAs($user)->postJson('/admin/users', [])->assertForbidden();
     $this->actingAs($user)->putJson("/admin/users/{$otherUser->id}", [])->assertForbidden();
     $this->actingAs($user)->putJson("/admin/users/{$otherUser->id}/toggle-status")->assertForbidden();
+    $this->actingAs($user)->putJson("/admin/users/{$otherUser->id}/reset-password")->assertForbidden();
+    $this->actingAs($user)->putJson("/admin/users/{$otherUser->id}/reset-pin")->assertForbidden();
 });
 
 test('admin can list all users with pagination', function () {
@@ -174,6 +177,15 @@ test('admin can toggle user status', function () {
         'status' => UserStatus::INACTIVE->value,
     ]);
 
+    $this->postJson('/logout')->assertSuccessful();
+
+    $this->postJson('/login', [
+        'email' => $user->email,
+        'password' => 'password',
+    ])
+        ->assertForbidden()
+        ->assertJsonPath('message', 'Akun inactive. Silakan hubungi IT kantor.');
+
     // Activate
     $this->actingAs($admin)
         ->putJson("/admin/users/{$user->id}/toggle-status")
@@ -198,4 +210,79 @@ test('admin cannot toggle their own status', function () {
     $this->actingAs($admin)
         ->putJson("/admin/users/{$admin->id}/toggle-status")
         ->assertForbidden(); // self-lockout prevention
+});
+
+test('admin can reset user temporary password', function () {
+    $admin = createTestUserWithRole('admin');
+    $user = createTestUserWithRole('user');
+
+    $this->actingAs($admin)
+        ->putJson("/admin/users/{$user->id}/reset-password", [
+            'password' => 'Temporary123!',
+            'password_confirmation' => 'Temporary123!',
+        ])
+        ->assertStatus(422)
+        ->assertJsonValidationErrors('admin_pin');
+
+    $this->actingAs($admin)
+        ->putJson("/admin/users/{$user->id}/reset-password", [
+            'password' => 'Temporary123!',
+            'password_confirmation' => 'Temporary123!',
+            'admin_pin' => '000000',
+        ])
+        ->assertStatus(422)
+        ->assertJsonPath('message', 'PIN admin salah. Reset password dibatalkan.')
+        ->assertJsonValidationErrors('admin_pin');
+
+    $this->actingAs($admin)
+        ->putJson("/admin/users/{$user->id}/reset-password", [
+            'password' => 'Temporary123!',
+            'password_confirmation' => 'Temporary123!',
+            'admin_pin' => '123456',
+        ])
+        ->assertSuccessful()
+        ->assertJsonPath('message', 'Password sementara berhasil direset. User wajib mengganti password saat login berikutnya.')
+        ->assertJsonPath('user.force_password_change', true);
+
+    expect(Hash::check('Temporary123!', $user->refresh()->password))->toBeTrue()
+        ->and($user->password)->toStartWith('$2y$')
+        ->and($user->password)->not->toBe('Temporary123!')
+        ->and($user->force_password_change)->toBeTrue()
+        ->and(AuditLog::query()
+            ->where('activity', 'user_management')
+            ->where('description', "User '{$user->email}' temporary password reset.")
+            ->exists())->toBeTrue();
+});
+
+test('admin can reset user pin', function () {
+    $admin = createTestUserWithRole('admin');
+    $user = createTestUserWithRole('user');
+
+    expect($user->pin_hash)->not->toBeNull();
+
+    $this->actingAs($admin)
+        ->putJson("/admin/users/{$user->id}/reset-pin")
+        ->assertStatus(422)
+        ->assertJsonValidationErrors('admin_pin');
+
+    $this->actingAs($admin)
+        ->putJson("/admin/users/{$user->id}/reset-pin", [
+            'admin_pin' => '000000',
+        ])
+        ->assertStatus(422)
+        ->assertJsonPath('message', 'PIN admin salah. Reset PIN dibatalkan.')
+        ->assertJsonValidationErrors('admin_pin');
+
+    $this->actingAs($admin)
+        ->putJson("/admin/users/{$user->id}/reset-pin", [
+            'admin_pin' => '123456',
+        ])
+        ->assertSuccessful()
+        ->assertJsonPath('message', 'PIN berhasil direset. User wajib membuat PIN baru setelah login.');
+
+    expect($user->refresh()->pin_hash)->toBeNull()
+        ->and(AuditLog::query()
+            ->where('activity', 'user_management')
+            ->where('description', "User '{$user->email}' PIN reset.")
+            ->exists())->toBeTrue();
 });

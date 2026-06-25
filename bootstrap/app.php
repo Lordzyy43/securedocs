@@ -22,6 +22,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'role' => \App\Http\Middleware\RoleMiddleware::class,
             'active' => \App\Http\Middleware\EnsureUserIsActive::class,
             'password.changed' => \App\Http\Middleware\EnsurePasswordHasBeenChanged::class,
+            'pin.verified' => \App\Http\Middleware\EnsurePinVerified::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

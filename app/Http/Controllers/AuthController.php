@@ -78,13 +78,14 @@ class AuthController extends Controller
             $request->session()->regenerateToken();
 
             return response()->json([
-                'message' => 'Your account is inactive.',
+                'message' => 'Akun inactive. Silakan hubungi IT kantor.',
             ], 403);
         }
 
         Auth::login($user, $remember);
 
         $request->session()->regenerate();
+        $request->session()->put('pin_verified', false);
         RateLimiter::clear(strtolower($user->email) . '|' . $request->ip());
 
         $auditLogger->record(
@@ -96,7 +97,7 @@ class AuthController extends Controller
 
         return response()->json([
             'message' => 'Logged in.',
-            'user' => $user->load('role:id,name'),
+            'user' => $this->userPayload($request, $user),
         ]);
     }
 
@@ -119,7 +120,7 @@ class AuthController extends Controller
 
     public function user(Request $request): JsonResponse
     {
-        return response()->json($request->user()->load('role:id,name'));
+        return response()->json($this->userPayload($request, $request->user()));
     }
 
     public function updateProfile(Request $request, AuditLogger $auditLogger): JsonResponse
@@ -149,7 +150,189 @@ class AuthController extends Controller
 
         return response()->json([
             'message' => 'Profil berhasil diperbarui.',
-            'user' => $user->load('role:id,name'),
+            'user' => $this->userPayload($request, $user),
+        ]);
+    }
+
+    public function setupPin(Request $request, AuditLogger $auditLogger): JsonResponse
+    {
+        $user = $request->user();
+
+        if ($user->pin_hash) {
+            return response()->json([
+                'message' => 'Akun ini sudah memiliki PIN. Silakan verifikasi PIN.',
+                'errors' => [
+                    'pin' => ['Akun ini sudah memiliki PIN.'],
+                ],
+            ], 422);
+        }
+
+        $validated = $request->validate([
+            'pin' => ['required', 'digits:6', 'confirmed'],
+        ], [
+            'pin.required' => 'PIN wajib diisi.',
+            'pin.digits' => 'PIN harus berisi tepat 6 angka.',
+            'pin.confirmed' => 'Konfirmasi PIN tidak sama.',
+        ]);
+
+        $user->update([
+            'pin_hash' => Hash::make($validated['pin']),
+        ]);
+
+        $request->session()->put('pin_verified', true);
+        RateLimiter::clear($this->pinRateLimitKey($request));
+
+        $auditLogger->record(
+            request: $request,
+            activity: 'pin_setup',
+            description: 'User created account PIN.',
+            user: $user,
+        );
+
+        return response()->json([
+            'message' => 'PIN berhasil dibuat.',
+            'user' => $this->userPayload($request, $user->fresh()),
+        ]);
+    }
+
+    public function verifyPin(Request $request, AuditLogger $auditLogger): JsonResponse
+    {
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'pin' => ['required', 'digits:6'],
+        ], [
+            'pin.required' => 'PIN wajib diisi.',
+            'pin.digits' => 'PIN harus berisi tepat 6 angka.',
+        ]);
+
+        if (! $user->pin_hash) {
+            return response()->json([
+                'message' => 'Akun ini belum memiliki PIN. Silakan buat PIN terlebih dahulu.',
+                'errors' => [
+                    'pin' => ['Akun ini belum memiliki PIN.'],
+                ],
+                'code' => 'pin_setup_required',
+            ], 422);
+        }
+
+        $rateLimitKey = $this->pinVerifyRateLimitKey($request);
+
+        if (RateLimiter::tooManyAttempts($rateLimitKey, 3)) {
+            return $this->pinRateLimitResponse($rateLimitKey, 'pin');
+        }
+
+        if (! Hash::check($validated['pin'], $user->pin_hash)) {
+            RateLimiter::hit($rateLimitKey, 30);
+
+            $auditLogger->record(
+                request: $request,
+                activity: 'failed_pin',
+                description: 'User entered invalid PIN.',
+                status: 'failure',
+                user: $user,
+            );
+
+            return response()->json([
+                'message' => 'PIN salah.',
+                'errors' => [
+                    'pin' => ['PIN salah.'],
+                ],
+            ], 422);
+        }
+
+        $request->session()->put('pin_verified', true);
+        RateLimiter::clear($rateLimitKey);
+
+        $auditLogger->record(
+            request: $request,
+            activity: 'pin_verified',
+            description: 'User verified account PIN.',
+            user: $user,
+        );
+
+        return response()->json([
+            'message' => 'PIN berhasil diverifikasi.',
+            'user' => $this->userPayload($request, $user),
+        ]);
+    }
+
+    public function changePin(Request $request, AuditLogger $auditLogger): JsonResponse
+    {
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'current_pin' => ['required', 'digits:6'],
+            'pin' => ['required', 'digits:6', 'confirmed'],
+        ], [
+            'current_pin.required' => 'PIN saat ini wajib diisi.',
+            'current_pin.digits' => 'PIN saat ini harus berisi tepat 6 angka.',
+            'pin.required' => 'PIN baru wajib diisi.',
+            'pin.digits' => 'PIN baru harus berisi tepat 6 angka.',
+            'pin.confirmed' => 'Konfirmasi PIN baru tidak sama.',
+        ]);
+
+        if (! $user->pin_hash) {
+            return response()->json([
+                'message' => 'Akun ini belum memiliki PIN. Silakan buat PIN terlebih dahulu.',
+                'errors' => [
+                    'current_pin' => ['Akun ini belum memiliki PIN.'],
+                ],
+                'code' => 'pin_setup_required',
+            ], 422);
+        }
+
+        $rateLimitKey = $this->pinChangeRateLimitKey($request);
+
+        if (RateLimiter::tooManyAttempts($rateLimitKey, 3)) {
+            return $this->pinRateLimitResponse($rateLimitKey, 'current_pin');
+        }
+
+        if (! Hash::check($validated['current_pin'], $user->pin_hash)) {
+            RateLimiter::hit($rateLimitKey, 30);
+
+            $auditLogger->record(
+                request: $request,
+                activity: 'failed_pin_change',
+                description: 'User entered invalid current PIN while changing PIN.',
+                status: 'failure',
+                user: $user,
+            );
+
+            return response()->json([
+                'message' => 'PIN saat ini salah.',
+                'errors' => [
+                    'current_pin' => ['PIN saat ini salah.'],
+                ],
+            ], 422);
+        }
+
+        if (Hash::check($validated['pin'], $user->pin_hash)) {
+            return response()->json([
+                'message' => 'PIN baru tidak boleh sama dengan PIN saat ini.',
+                'errors' => [
+                    'pin' => ['PIN baru tidak boleh sama dengan PIN saat ini.'],
+                ],
+            ], 422);
+        }
+
+        $user->update([
+            'pin_hash' => Hash::make($validated['pin']),
+        ]);
+
+        $request->session()->put('pin_verified', true);
+        RateLimiter::clear($rateLimitKey);
+
+        $auditLogger->record(
+            request: $request,
+            activity: 'pin_change',
+            description: 'User changed account PIN.',
+            user: $user,
+        );
+
+        return response()->json([
+            'message' => 'PIN berhasil diganti.',
+            'user' => $this->userPayload($request, $user->fresh()),
         ]);
     }
 
@@ -214,7 +397,7 @@ class AuthController extends Controller
             return response()->json([
                 'message' => 'Password berhasil diubah. Silakan login ulang dengan password baru.',
                 'must_login_again' => true,
-                'user' => $responseUser,
+                'user' => $this->userPayload($request, $responseUser),
             ]);
         }
 
@@ -224,7 +407,43 @@ class AuthController extends Controller
         return response()->json([
             'message' => 'Password berhasil diubah.',
             'must_login_again' => false,
-            'user' => $responseUser,
+            'user' => $this->userPayload($request, $responseUser),
         ]);
+    }
+
+    private function pinRateLimitKey(Request $request): string
+    {
+        return 'pin-setup|' . ($request->user()?->id ?? 'guest') . '|' . $request->ip();
+    }
+
+    private function pinVerifyRateLimitKey(Request $request): string
+    {
+        return 'pin-verify|' . ($request->user()?->id ?? 'guest') . '|' . $request->ip();
+    }
+
+    private function pinChangeRateLimitKey(Request $request): string
+    {
+        return 'pin-change|' . ($request->user()?->id ?? 'guest') . '|' . $request->ip();
+    }
+
+    private function pinRateLimitResponse(string $key, string $field): JsonResponse
+    {
+        $retryAfter = RateLimiter::availableIn($key);
+
+        return response()->json([
+            'message' => "Terlalu banyak percobaan PIN. Silakan tunggu {$retryAfter} detik lalu coba lagi.",
+            'errors' => [
+                $field => ["Terlalu banyak percobaan PIN. Coba lagi dalam {$retryAfter} detik."],
+            ],
+        ], 429);
+    }
+
+    private function userPayload(Request $request, User $user): array
+    {
+        $userData = $user->load('role:id,name')->toArray();
+        $userData['has_pin'] = (bool) $user->pin_hash;
+        $userData['pin_verified'] = (bool) $request->session()->get('pin_verified', false);
+
+        return $userData;
     }
 }

@@ -47,5 +47,20 @@ class AppServiceProvider extends ServiceProvider
                     ], 429, $headers);
                 });
         });
+
+        RateLimiter::for('pin', function (Request $request) {
+            return Limit::perMinute(3)
+                ->by('pin-setup|' . ($request->user()?->id ?? 'guest') . '|' . $request->ip())
+                ->response(function (Request $request, array $headers) {
+                    $retryAfter = $headers['Retry-After'] ?? 60;
+
+                    return response()->json([
+                        'message' => "Terlalu banyak percobaan PIN. Silakan tunggu {$retryAfter} detik lalu coba lagi.",
+                        'errors' => [
+                            'pin' => ["Terlalu banyak percobaan PIN. Coba lagi dalam {$retryAfter} detik."],
+                        ],
+                    ], 429, $headers);
+                });
+        });
     }
 }

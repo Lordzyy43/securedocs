@@ -170,4 +170,110 @@ class UserController extends Controller
 
         return response()->json($user->load('role:id,name'));
     }
+
+    public function resetPassword(Request $request, User $user, AuditLogger $auditLogger): JsonResponse
+    {
+        $validated = $request->validate([
+            'password' => ['required', 'string', 'confirmed'],
+            'admin_pin' => ['required', 'digits:6'],
+        ], [
+            'password.required' => 'Password sementara wajib diisi.',
+            'password.confirmed' => 'Konfirmasi password sementara tidak sama.',
+            'admin_pin.required' => 'PIN admin wajib diisi untuk reset password user.',
+            'admin_pin.digits' => 'PIN admin harus berisi tepat 6 angka.',
+        ]);
+
+        $admin = $request->user();
+
+        if (! $admin->pin_hash || ! Hash::check($validated['admin_pin'], $admin->pin_hash)) {
+            $auditLogger->record(
+                request: $request,
+                activity: 'user_management',
+                description: "Admin failed PIN confirmation while resetting '{$user->email}' temporary password.",
+                status: 'failure',
+                metadata: [
+                    'target_user_id' => $user->id,
+                    'password_reset' => false,
+                ],
+            );
+
+            return response()->json([
+                'message' => 'PIN admin salah. Reset password dibatalkan.',
+                'errors' => [
+                    'admin_pin' => ['PIN admin salah.'],
+                ],
+            ], 422);
+        }
+
+        $user->update([
+            'password' => Hash::make($validated['password']),
+            'force_password_change' => true,
+        ]);
+
+        $auditLogger->record(
+            request: $request,
+            activity: 'user_management',
+            description: "User '{$user->email}' temporary password reset.",
+            metadata: [
+                'target_user_id' => $user->id,
+                'force_password_change' => true,
+            ],
+        );
+
+        return response()->json([
+            'message' => 'Password sementara berhasil direset. User wajib mengganti password saat login berikutnya.',
+            'user' => $user->load('role:id,name'),
+        ]);
+    }
+
+    public function resetPin(Request $request, User $user, AuditLogger $auditLogger): JsonResponse
+    {
+        $validated = $request->validate([
+            'admin_pin' => ['required', 'digits:6'],
+        ], [
+            'admin_pin.required' => 'PIN admin wajib diisi untuk reset PIN user.',
+            'admin_pin.digits' => 'PIN admin harus berisi tepat 6 angka.',
+        ]);
+
+        $admin = $request->user();
+
+        if (! $admin->pin_hash || ! Hash::check($validated['admin_pin'], $admin->pin_hash)) {
+            $auditLogger->record(
+                request: $request,
+                activity: 'user_management',
+                description: "Admin failed PIN confirmation while resetting '{$user->email}' PIN.",
+                status: 'failure',
+                metadata: [
+                    'target_user_id' => $user->id,
+                    'pin_reset' => false,
+                ],
+            );
+
+            return response()->json([
+                'message' => 'PIN admin salah. Reset PIN dibatalkan.',
+                'errors' => [
+                    'admin_pin' => ['PIN admin salah.'],
+                ],
+            ], 422);
+        }
+
+        $user->update([
+            'pin_hash' => null,
+        ]);
+
+        $auditLogger->record(
+            request: $request,
+            activity: 'user_management',
+            description: "User '{$user->email}' PIN reset.",
+            metadata: [
+                'target_user_id' => $user->id,
+                'pin_reset' => true,
+            ],
+        );
+
+        return response()->json([
+            'message' => 'PIN berhasil direset. User wajib membuat PIN baru setelah login.',
+            'user' => $user->load('role:id,name'),
+        ]);
+    }
 }
