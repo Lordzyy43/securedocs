@@ -29,6 +29,27 @@ class DocumentController extends Controller
         return response()->json($documents);
     }
 
+    public function sharedWithMe(Request $request)
+    {
+        Gate::authorize('viewAny', Document::class);
+
+        $documents = Document::query()
+            ->with([
+                'owner:id,name,email',
+                'shares' => function ($query) use ($request) {
+                    $query->where('receiver_id', $request->user()->id)
+                        ->with('sender:id,name,email');
+                },
+            ])
+            ->whereHas('shares', function ($query) use ($request) {
+                $query->where('receiver_id', $request->user()->id);
+            })
+            ->latest()
+            ->paginate(15);
+
+        return response()->json($documents);
+    }
+
     public function create()
     {
         abort(404);

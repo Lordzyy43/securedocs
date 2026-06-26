@@ -43,6 +43,7 @@ Route::middleware(['auth', 'active'])->group(function () {
                 Route::get('roles', fn() => response()->json(App\Models\Role::all(['id', 'name'])))->name('roles.index');
             });
 
+            Route::get('documents/shared-with-me', [DocumentController::class, 'sharedWithMe'])->name('documents.shared-with-me');
             Route::resource('documents', DocumentController::class)->except(['create', 'edit']);
             Route::get('documents/{document}/download', [DocumentController::class, 'download'])->name('documents.download');
             Route::get('documents/{document}/preview', [DocumentController::class, 'preview'])->name('documents.preview');
