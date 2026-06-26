@@ -148,6 +148,14 @@ class DocumentController extends Controller
 
         $contents = $this->decryptAndVerify($document);
 
+        $document->shares()
+            ->where('receiver_id', $request->user()->id)
+            ->where('status', ShareStatus::SENT->value)
+            ->update([
+                'status' => ShareStatus::READ->value,
+                'read_at' => now(),
+            ]);
+
         app(AuditLogger::class)->record($request, 'preview', 'Document previewed.', ['document_id' => $document->id]);
 
         return response($contents, 200, [
