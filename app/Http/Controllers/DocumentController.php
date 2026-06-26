@@ -29,6 +29,27 @@ class DocumentController extends Controller
         return response()->json($documents);
     }
 
+    public function sharedWithMe(Request $request)
+    {
+        Gate::authorize('viewAny', Document::class);
+
+        $documents = Document::query()
+            ->with([
+                'owner:id,name,email',
+                'shares' => function ($query) use ($request) {
+                    $query->where('receiver_id', $request->user()->id)
+                        ->with('sender:id,name,email');
+                },
+            ])
+            ->whereHas('shares', function ($query) use ($request) {
+                $query->where('receiver_id', $request->user()->id);
+            })
+            ->latest()
+            ->paginate(15);
+
+        return response()->json($documents);
+    }
+
     public function create()
     {
         abort(404);
@@ -126,6 +147,14 @@ class DocumentController extends Controller
         Gate::authorize('preview', $document);
 
         $contents = $this->decryptAndVerify($document);
+
+        $document->shares()
+            ->where('receiver_id', $request->user()->id)
+            ->where('status', ShareStatus::SENT->value)
+            ->update([
+                'status' => ShareStatus::READ->value,
+                'read_at' => now(),
+            ]);
 
         app(AuditLogger::class)->record($request, 'preview', 'Document previewed.', ['document_id' => $document->id]);
 
