@@ -9,6 +9,7 @@ use App\Services\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\Rule;
 
 class UserController extends Controller
@@ -184,8 +185,15 @@ class UserController extends Controller
         ]);
 
         $admin = $request->user();
+        $rateLimitKey = $this->adminPinRateLimitKey($request);
+
+        if (RateLimiter::tooManyAttempts($rateLimitKey, 3)) {
+            return $this->adminPinRateLimitResponse($rateLimitKey);
+        }
 
         if (! $admin->pin_hash || ! Hash::check($validated['admin_pin'], $admin->pin_hash)) {
+            RateLimiter::hit($rateLimitKey, 30);
+
             $auditLogger->record(
                 request: $request,
                 activity: 'user_management',
@@ -204,6 +212,8 @@ class UserController extends Controller
                 ],
             ], 422);
         }
+
+        RateLimiter::clear($rateLimitKey);
 
         $user->update([
             'password' => Hash::make($validated['password']),
@@ -236,8 +246,15 @@ class UserController extends Controller
         ]);
 
         $admin = $request->user();
+        $rateLimitKey = $this->adminPinRateLimitKey($request);
+
+        if (RateLimiter::tooManyAttempts($rateLimitKey, 3)) {
+            return $this->adminPinRateLimitResponse($rateLimitKey);
+        }
 
         if (! $admin->pin_hash || ! Hash::check($validated['admin_pin'], $admin->pin_hash)) {
+            RateLimiter::hit($rateLimitKey, 30);
+
             $auditLogger->record(
                 request: $request,
                 activity: 'user_management',
@@ -257,6 +274,8 @@ class UserController extends Controller
             ], 422);
         }
 
+        RateLimiter::clear($rateLimitKey);
+
         $user->update([
             'pin_hash' => null,
         ]);
@@ -275,5 +294,22 @@ class UserController extends Controller
             'message' => 'PIN berhasil direset. User wajib membuat PIN baru setelah login.',
             'user' => $user->load('role:id,name'),
         ]);
+    }
+
+    private function adminPinRateLimitKey(Request $request): string
+    {
+        return 'admin-pin|' . strtolower($request->user()?->email ?? 'guest') . '|' . $request->ip();
+    }
+
+    private function adminPinRateLimitResponse(string $rateLimitKey): JsonResponse
+    {
+        $retryAfter = RateLimiter::availableIn($rateLimitKey);
+
+        return response()->json([
+            'message' => "Terlalu banyak percobaan PIN admin. Silakan tunggu {$retryAfter} detik lalu coba lagi.",
+            'errors' => [
+                'admin_pin' => ["Terlalu banyak percobaan PIN admin. Coba lagi dalam {$retryAfter} detik."],
+            ],
+        ], 429);
     }
 }
