@@ -83,7 +83,20 @@ class DocumentController extends Controller
     {
         Gate::authorize('view', $document);
 
-        return response()->json($document->load('owner:id,name,email', 'shares.receiver:id,name,email'));
+        $document->load('owner:id,name,email');
+
+        if ($request->user()->hasRole('admin') || $document->owner_id === $request->user()->id) {
+            $document->load('shares.receiver:id,name,email');
+        } else {
+            $document->load([
+                'shares' => function ($query) use ($request) {
+                    $query->where('receiver_id', $request->user()->id)
+                        ->with('receiver:id,name,email');
+                },
+            ]);
+        }
+
+        return response()->json($document);
     }
 
     public function edit(Document $document)

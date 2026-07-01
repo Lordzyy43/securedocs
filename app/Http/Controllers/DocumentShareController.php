@@ -10,6 +10,7 @@ use App\Models\DocumentShare;
 use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
@@ -42,49 +43,81 @@ class DocumentShareController extends Controller
     {
         $validated = $request->validate([
             'document_id' => ['required', 'integer', 'exists:documents,id'],
-            'receiver_id' => ['required', 'integer', 'exists:users,id', Rule::notIn([$request->user()->id])],
-            'permission' => ['required', Rule::in([SharePermission::VIEW->value, SharePermission::DOWNLOAD->value])],
+            'receiver_id' => ['required_without:recipients', 'integer', 'exists:users,id', Rule::notIn([$request->user()->id])],
+            'permission' => ['required_with:receiver_id', Rule::in([SharePermission::VIEW->value, SharePermission::DOWNLOAD->value])],
+            'recipients' => ['required_without:receiver_id', 'array', 'min:1', 'max:50'],
+            'recipients.*.receiver_id' => ['required_with:recipients', 'integer', 'distinct', 'exists:users,id', Rule::notIn([$request->user()->id])],
+            'recipients.*.permission' => ['required_with:recipients', Rule::in([SharePermission::VIEW->value, SharePermission::DOWNLOAD->value])],
             'message' => ['nullable', 'string', 'max:1000'],
         ]);
 
         $document = Document::query()->findOrFail($validated['document_id']);
         Gate::authorize('update', $document);
 
-        $receiver = User::query()->findOrFail($validated['receiver_id']);
+        $recipients = collect($validated['recipients'] ?? [[
+            'receiver_id' => $validated['receiver_id'],
+            'permission' => $validated['permission'],
+        ]]);
 
-        if (! $receiver->isActive()) {
+        $receiverIds = $recipients->pluck('receiver_id')->all();
+        $receivers = User::query()
+            ->with('role')
+            ->whereIn('id', $receiverIds)
+            ->get()
+            ->keyBy('id');
+
+        $inactiveReceiver = $receivers->first(fn(User $receiver) => ! $receiver->isActive());
+
+        if ($inactiveReceiver) {
             return response()->json([
-                'message' => 'The selected recipient is not active.',
+                'message' => "Penerima {$inactiveReceiver->email} sedang inactive. Silakan pilih akun aktif.",
             ], 422);
         }
 
-        if (! $receiver->hasRole(UserRole::USER)) {
+        $invalidRoleReceiver = $receivers->first(fn(User $receiver) => ! $receiver->hasRole(UserRole::USER));
+
+        if ($invalidRoleReceiver) {
             return response()->json([
-                'message' => 'Dokumen hanya dapat dibagikan ke pengguna dengan role user.',
+                'message' => "Dokumen hanya dapat dibagikan ke pengguna dengan role user. {$invalidRoleReceiver->email} bukan user biasa.",
             ], 422);
         }
 
-        $share = DocumentShare::query()->updateOrCreate(
-            [
-                'document_id' => $document->id,
-                'receiver_id' => $validated['receiver_id'],
-            ],
-            [
-                'sender_id' => $request->user()->id,
-                'permission' => $validated['permission'],
-                'message' => $validated['message'] ?? null,
-                'status' => ShareStatus::SENT->value,
-                'read_at' => null,
-                'downloaded_at' => null,
-            ],
-        );
+        $shares = DB::transaction(function () use ($document, $recipients, $request, $validated) {
+            return $recipients->map(function (array $recipient) use ($document, $request, $validated) {
+                $share = DocumentShare::query()->updateOrCreate(
+                    [
+                        'document_id' => $document->id,
+                        'receiver_id' => $recipient['receiver_id'],
+                    ],
+                    [
+                        'sender_id' => $request->user()->id,
+                        'permission' => $recipient['permission'],
+                        'message' => $validated['message'] ?? null,
+                        'status' => ShareStatus::SENT->value,
+                        'read_at' => null,
+                        'downloaded_at' => null,
+                    ],
+                );
 
-        app(AuditLogger::class)->record($request, 'share_file', 'Document shared.', [
-            'document_id' => $document->id,
-            'receiver_id' => $share->receiver_id,
-        ]);
+                app(AuditLogger::class)->record($request, 'share_file', 'Document shared.', [
+                    'document_id' => $document->id,
+                    'receiver_id' => $share->receiver_id,
+                    'permission' => $share->permission,
+                ]);
 
-        return response()->json($share->load('document', 'receiver:id,name,email'), 201);
+                return $share->load('document', 'receiver:id,name,email');
+            })->values();
+        });
+
+        if (! $request->has('recipients')) {
+            return response()->json($shares->first(), 201);
+        }
+
+        return response()->json([
+            'message' => "{$shares->count()} penerima berhasil diberi akses dokumen.",
+            'shared_count' => $shares->count(),
+            'shares' => $shares,
+        ], 201);
     }
 
     public function show(Request $request, DocumentShare $documentShare)
@@ -115,7 +148,18 @@ class DocumentShareController extends Controller
             'message' => ['nullable', 'string', 'max:1000'],
         ]);
 
+        $previousPermission = $documentShare->permission;
+        $previousMessage = $documentShare->message;
+
         $documentShare->update($validated);
+
+        app(AuditLogger::class)->record($request, 'share_file', 'Document share permission updated.', [
+            'document_id' => $documentShare->document_id,
+            'receiver_id' => $documentShare->receiver_id,
+            'old_permission' => $previousPermission,
+            'new_permission' => $documentShare->permission,
+            'message_changed' => $previousMessage !== $documentShare->message,
+        ]);
 
         return response()->json($documentShare);
     }
