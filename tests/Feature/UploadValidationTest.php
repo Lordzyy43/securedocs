@@ -30,6 +30,14 @@ function makeZipUpload(string $name, array $entries, string $mime = 'application
     return new UploadedFile($path, $name, $mime, null, true);
 }
 
+function makeUploadedFile(string $name, string $contents, string $mime): UploadedFile
+{
+    $path = tempnam(sys_get_temp_dir(), 'securedocs-upload-');
+    file_put_contents($path, $contents);
+
+    return new UploadedFile($path, $name, $mime, null, true);
+}
+
 test('plain zip file renamed as docx is rejected', function () {
     Storage::fake('local');
 
@@ -57,4 +65,27 @@ test('docx file with expected office structure can be uploaded', function () {
         ->post('/documents', ['document' => $file])
         ->assertCreated()
         ->assertJsonPath('original_name', 'valid.docx');
+});
+
+test('pdf file can be uploaded and previewed inline', function () {
+    Storage::fake('local');
+
+    $user = createUploadValidationUser();
+    $pdfContents = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF";
+    $file = makeUploadedFile('sample.pdf', $pdfContents, 'application/pdf');
+
+    $documentId = $this->actingAs($user)
+        ->postJson('/documents', ['document' => $file])
+        ->assertCreated()
+        ->assertJsonPath('original_name', 'sample.pdf')
+        ->assertJsonPath('mime_type', 'application/pdf')
+        ->json('id');
+
+    $this->actingAs($user)
+        ->get("/documents/{$documentId}/preview")
+        ->assertSuccessful()
+        ->assertHeader('Content-Type', 'application/pdf')
+        ->assertHeader('Content-Disposition', 'inline; filename="sample.pdf"; filename*=UTF-8\'\'sample.pdf')
+        ->assertHeader('Content-Security-Policy', "default-src 'self'; frame-src 'self' blob:; img-src 'self' blob: data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
+        ->assertContent($pdfContents);
 });

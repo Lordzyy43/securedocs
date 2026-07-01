@@ -11,13 +11,12 @@ class DocumentPolicy
 {
     public function viewAny(User $user): bool
     {
-        return true;
+        return ! $user->hasRole(UserRole::ADMIN);
     }
 
     public function view(User $user, Document $document): bool
     {
-        return $user->hasRole(UserRole::ADMIN)
-            || $document->owner_id === $user->id
+        return $document->owner_id === $user->id
             || $document->shares()->where('receiver_id', $user->id)->exists();
     }
 
@@ -46,4 +45,3 @@ class DocumentPolicy
             || $document->shares()->where('receiver_id', $user->id)->exists();
     }
 }
-
