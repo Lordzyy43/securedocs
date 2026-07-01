@@ -49,7 +49,7 @@ test('unshared user cannot view update delete or download another user document'
     $this->actingAs($otherUser)->getJson("/documents/{$document->id}/download")->assertForbidden();
 });
 
-test('admin can list and view all documents', function () {
+test('admin cannot list or view user documents for privacy', function () {
     Storage::fake('local');
 
     $admin = makeUserWithRole('admin');
@@ -60,13 +60,11 @@ test('admin can list and view all documents', function () {
 
     $this->actingAs($admin)
         ->getJson('/documents')
-        ->assertSuccessful()
-        ->assertJsonCount(2, 'data');
+        ->assertForbidden();
 
     $this->actingAs($admin)
         ->getJson("/documents/{$firstDocument->id}")
-        ->assertSuccessful()
-        ->assertJsonPath('id', $firstDocument->id);
+        ->assertForbidden();
 });
 
 test('shared receiver can view but view permission cannot download document', function () {
@@ -302,6 +300,31 @@ test('updating share permission records an audit log', function () {
         ->where('metadata->old_permission', 'view')
         ->where('metadata->new_permission', 'download')
         ->exists())->toBeTrue();
+});
+
+test('admin cannot inspect document shares for privacy', function () {
+    Storage::fake('local');
+
+    $admin = makeUserWithRole('admin');
+    $owner = makeUserWithRole('user');
+    $receiver = makeUserWithRole('user');
+    $document = makeDocumentFor($owner);
+
+    $share = DocumentShare::query()->create([
+        'document_id' => $document->id,
+        'sender_id' => $owner->id,
+        'receiver_id' => $receiver->id,
+        'permission' => 'view',
+        'status' => 'sent',
+    ]);
+
+    $this->actingAs($admin)
+        ->getJson('/document-shares')
+        ->assertForbidden();
+
+    $this->actingAs($admin)
+        ->getJson("/document-shares/{$share->id}")
+        ->assertForbidden();
 });
 
 test('only admin can read audit logs', function () {

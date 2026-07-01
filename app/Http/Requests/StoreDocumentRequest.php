@@ -9,6 +9,8 @@ use ZipArchive;
 
 class StoreDocumentRequest extends FormRequest
 {
+  private const MAX_DOCUMENT_SIZE_KB = 10 * 1024;
+
   public function authorize(): bool
   {
     return true;
@@ -23,8 +25,22 @@ class StoreDocumentRequest extends FormRequest
       'document' => [
         'required',
         'file',
-        File::types(['pdf', 'docx', 'xlsx', 'jpg', 'jpeg', 'png'])->max(10 * 1024),
+        File::types(['pdf', 'docx', 'xlsx', 'jpg', 'jpeg', 'png'])->max(self::MAX_DOCUMENT_SIZE_KB),
       ],
+    ];
+  }
+
+  /**
+   * @return array<string, string>
+   */
+  public function messages(): array
+  {
+    return [
+      'document.required' => 'File dokumen wajib dipilih.',
+      'document.file' => 'File dokumen tidak valid.',
+      'document.uploaded' => 'File gagal diupload. Pastikan ukuran file maksimal 10 MB dan server memiliki limit upload yang cukup.',
+      'document.max' => 'Ukuran file maksimal 10 MB.',
+      'document.mimes' => 'Format file harus PDF, DOCX, XLSX, JPG, JPEG, atau PNG.',
     ];
   }
 
@@ -38,7 +54,7 @@ class StoreDocumentRequest extends FormRequest
       $file = $this->file('document');
 
       if (! $file instanceof UploadedFile || ! $this->isValidDocumentMime($file)) {
-        $validator->errors()->add('document', 'The uploaded file MIME type is not allowed or does not match the file contents.');
+        $validator->errors()->add('document', 'Format file tidak sesuai isi file. Pastikan file asli berformat PDF, DOCX, XLSX, JPG, JPEG, atau PNG.');
       }
     });
   }

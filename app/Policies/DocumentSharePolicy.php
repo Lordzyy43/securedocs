@@ -10,13 +10,12 @@ class DocumentSharePolicy
 {
     public function viewAny(User $user): bool
     {
-        return true;
+        return ! $user->hasRole(UserRole::ADMIN);
     }
 
     public function view(User $user, DocumentShare $documentShare): bool
     {
-        return $user->hasRole(UserRole::ADMIN)
-            || $documentShare->sender_id === $user->id
+        return $documentShare->sender_id === $user->id
             || $documentShare->receiver_id === $user->id;
     }
 
